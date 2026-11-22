@@ -45,6 +45,22 @@ export function parseCursorStatus(raw: unknown): Identity {
   return { ...unsigned(), signedIn: true, email, identity: id ? `cursor|${id}` : null };
 }
 
+/**
+ * Distinguishes an explicit Cursor sign-out (`isAuthenticated: false`) from transient CLI,
+ * network, or proxy failures so callers can preserve the last known signed-in state on errors.
+ */
+export function parseCursorStatusResult(result: { code: number | null; stdout: string }): Identity {
+  const trimmed = result.stdout.trim();
+  if (trimmed) {
+    let raw: unknown;
+    try { raw = JSON.parse(trimmed); } catch { raw = null; }
+    if (raw && typeof raw === "object" && typeof (raw as Record<string, unknown>).isAuthenticated === "boolean") {
+      return parseCursorStatus(raw);
+    }
+  }
+  throw new Error("Cursor CLI status check failed.");
+}
+
 function number(value: unknown): number | null {
   if (value === null || value === undefined || value === "" || typeof value === "boolean") return null;
   const n = Number(value); return Number.isFinite(n) && n >= 0 ? n : null;
@@ -96,12 +112,10 @@ export class CursorAdapter implements FamilyAdapter {
       const key = await keyAt(home);
       return key ? { ...unsigned(), signedIn: true, identity: keyIdentity(key) } : unsigned();
     }
-    try {
-      const { command } = await providerCommand("cursor");
-      const env = spawnEnv(await this.env(null));
-      const result = await run(command, ["status", "--format", "json"], { env, timeoutMs: 15_000 });
-      return result.code === 0 ? parseCursorStatus(JSON.parse(result.stdout)) : unsigned();
-    } catch { return unsigned(); }
+    const { command } = await providerCommand("cursor");
+    const env = spawnEnv(await this.env(null));
+    const result = await run(command, ["status", "--format", "json"], { env, timeoutMs: 15_000 });
+    return parseCursorStatusResult(result);
   }
   async usage(home: string | null): Promise<UsageRead> {
     let sourceId: string | undefined;

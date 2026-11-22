@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CursorAdapter, assertCursorLaunch, keyIdentity, parseCursorStatus, parseCursorUsage } from "./cursor";
+import { CursorAdapter, assertCursorLaunch, keyIdentity, parseCursorStatus, parseCursorStatusResult, parseCursorUsage } from "./cursor";
 
 let root: string;
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), "accounts-cursor-")); });
@@ -140,6 +140,14 @@ it("reads only documented status fields, never returning tokens", () => {
   expect(status).toMatchObject({ signedIn: true, email: "a@example.org" });
   expect(JSON.stringify(status)).not.toContain("secret");
   expect(parseCursorStatus({ status: "unknown" }).signedIn).toBe(false);
+});
+
+it("distinguishes explicit Cursor sign-out from transient CLI or network failures", () => {
+  expect(parseCursorStatusResult({ code: 0, stdout: JSON.stringify({ isAuthenticated: true, userInfo: { email: "a@example.org" } }) })).toMatchObject({ signedIn: true, email: "a@example.org" });
+  expect(parseCursorStatusResult({ code: 1, stdout: JSON.stringify({ isAuthenticated: false, status: "unauthenticated" }) }).signedIn).toBe(false);
+  expect(() => parseCursorStatusResult({ code: 1, stdout: "" })).toThrow(/status check failed/i);
+  expect(() => parseCursorStatusResult({ code: 1, stdout: "fetch failed: ECONNREFUSED" })).toThrow(/status check failed/i);
+  expect(() => parseCursorStatusResult({ code: 0, stdout: JSON.stringify({ status: "unknown" }) })).toThrow(/status check failed/i);
 });
 
 it("keeps Cursor pools display-only and billing dates separate from quota resets", () => {
